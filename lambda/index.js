@@ -3,43 +3,45 @@ var cwl = new AWS.CloudWatchLogs();
 var cw = new AWS.CloudWatch();
 var sns = new AWS.SNS({ apiVersion: '2010-03-31' });
 
-exports.handler = function (event, context) {
-    processEvent(event, context);
+exports.handler = async function (event, context) {
+    await processEvent(event, context);
 };
 
 var handleCloudWatch = function (data, alarm, events) {
-    sendEmail(generateEmailContent(data, alarm, events))
+    return sendEmail(generateEmailContent(data, alarm, events))
 }
 
 var processEvent = function (event, context) {
     var alarmName = event.detail.alarmName;
     var time = event.time;
-    var messageNotification = null
     console.log(event)
-    getWatchlogData(alarmName, time, function (err, data, alarm) {
-        clouldTrail = JSON.parse(data.events[0].message);
-        messageNotification = handleCloudWatch(clouldTrail, alarm, data.events)
-
+    return new Promise(function (resolve) {
+        getWatchlogData(alarmName, time, function (err, data, alarm) {
+            if (err) return resolve();
+            var clouldTrail = JSON.parse(data.events[0].message);
+            resolve(handleCloudWatch(clouldTrail, alarm, data.events))
+        })
     })
 }
 
 function getWatchlogData(alarmName, time, fn) {
     getAlarm(alarmName, function (err, data) {
-        if (err) { console.log(err, err.stack) } // an error occurred
+        if (err) { console.log(err, err.stack); fn(err) } // an error occurred
         else {
             const alarms = data.MetricAlarms[0]
             getMetricsFilter(data.MetricAlarms[0].MetricName, data.MetricAlarms[0].Namespace, function (err, data) {
-                if (err) console.log('Error is:', err);
+                if (err) { console.log('Error is:', err); fn(err) }
                 else {
                     if (data.metricFilters[0].logGroupName == process.env.LOG_GROUP) {
                         getFilterLogEvents(data.metricFilters[0].logGroupName, data.metricFilters[0].filterPattern, time, function (err, data) {
-                            if (err) console.log('Error is:', err);
+                            if (err) { console.log('Error is:', err); fn(err) }
                             else {
                                 fn(err, data, alarms)
                             }
                         })
                     } else {
                         console.info(`Event:${data.eventName} not found`)
+                        fn(new Error(`Event:${data.eventName} not found`))
                     }
                 }
             })
@@ -85,7 +87,7 @@ var sendEmail = function (structureMessage, callback) {
         MessageStructure: 'string'
     };
     console.log("===SENDING EMAIL===");
-    var email = sns.publish(params).promise().then(function (data) {
+    return sns.publish(params).promise().then(function (data) {
         console.log(`Message ${params.Message} sent to the topic ${params.TopicArn}`);
         console.log("MessageID is " + data.MessageId);
     }).catch(function (err) {
